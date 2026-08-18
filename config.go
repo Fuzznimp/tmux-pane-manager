@@ -19,6 +19,8 @@ var (
 	colorBorder       = lipgloss.Color("#3d3d3d")
 	colorPaneActive   = lipgloss.Color("#a9b665")
 	colorPaneInactive = lipgloss.Color("#665c54")
+	colorGhost        = lipgloss.Color("#e78a4e")
+	colorText         = lipgloss.Color("#d4be98")
 )
 
 // Styles
@@ -40,4 +42,16 @@ var (
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorBorder).
 				Padding(0, 1)
+
+	listStyle = lipgloss.NewStyle().
+			Foreground(colorPaneInactive)
+
+	listActiveStyle = lipgloss.NewStyle().
+			Foreground(colorPaneActive)
+
+	placementStyle = lipgloss.NewStyle().
+			Foreground(colorGhost)
+
+	inputStyle = lipgloss.NewStyle().
+			Foreground(colorText)
 )
