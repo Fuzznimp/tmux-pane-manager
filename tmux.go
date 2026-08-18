@@ -21,7 +21,7 @@ func tmuxOut(args ...string) (string, error) {
 // returns the pane list plus the window dimensions.
 func loadState(windowID string) ([]paneInfo, int, int) {
 	out, err := tmuxOut("list-panes", "-t", windowID,
-		"-F", "#{pane_id} #{pane_width} #{pane_height} #{pane_top} #{pane_left} #{pane_active}")
+		"-F", "#{pane_id} #{pane_width} #{pane_height} #{pane_top} #{pane_left} #{pane_active} #{pane_current_command}")
 	if err != nil {
 		return nil, 0, 0
 	}
@@ -29,7 +29,7 @@ func loadState(windowID string) ([]paneInfo, int, int) {
 	var panes []paneInfo
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 6 {
+		if len(f) < 7 {
 			continue
 		}
 		w, _ := strconv.Atoi(f[1])
@@ -37,7 +37,8 @@ func loadState(windowID string) ([]paneInfo, int, int) {
 		t, _ := strconv.Atoi(f[3])
 		l, _ := strconv.Atoi(f[4])
 		panes = append(panes, paneInfo{
-			id: f[0], width: w, height: h, top: t, left: l, active: f[5] == "1",
+			id: f[0], width: w, height: h, top: t, left: l,
+			active: f[5] == "1", command: f[6],
 		})
 	}
 
@@ -50,6 +51,19 @@ func loadState(windowID string) ([]paneInfo, int, int) {
 		wh, _ = strconv.Atoi(parts[1])
 	}
 	return panes, ww, wh
+}
+
+// Index and name of a window, for the status line.
+func loadWindowLabel(windowID string) (string, string) {
+	out, err := tmuxOut("display-message", "-p", "-t", windowID, "#{window_index}\t#{window_name}")
+	if err != nil {
+		return "", ""
+	}
+	f := strings.SplitN(out, "\t", 2)
+	if len(f) < 2 {
+		return "", ""
+	}
+	return f[0], f[1]
 }
 
 // Lists the windows of the session owning currentWindowID, excluding that

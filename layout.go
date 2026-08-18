@@ -15,71 +15,141 @@ type cell struct {
 // Real tmux pane IDs start with "%", so this cannot collide.
 const ghostID = "ghost"
 
-func setCell(grid *[gridH][gridW]cell, y, x int, ch rune, id string) {
-	if y >= 0 && y < gridH && x >= 0 && x < gridW {
+// One rectangle of the preview: the area it covers, who owns its cells, the
+// lines written inside it, and whether it wears the selected border.
+type box struct {
+	area   rect
+	id     string
+	labels []string
+	heavy  bool
+}
+
+// Frame runes, thin then heavy: horizontal, vertical, then the four corners
+// clockwise from top left.
+var (
+	thinFrame  = []rune{'─', '│', '┌', '┐', '┘', '└'}
+	heavyFrame = []rune{'━', '┃', '┏', '┓', '┛', '┗'}
+)
+
+// What to draw and how big to draw it. The grid dimensions come from the popup
+// size, so the preview fills whatever tmux gives the popup.
+type layoutSpec struct {
+	panes      []paneInfo
+	winWidth   int
+	winHeight  int
+	gridWidth  int
+	gridHeight int
+	selectedID string
+	ghost      *rect
+	ghostLabel string
+}
+
+func setCell(grid [][]cell, y, x int, ch rune, id string) {
+	if y >= 0 && y < len(grid) && x >= 0 && x < len(grid[y]) {
 		grid[y][x] = cell{ch, id}
 	}
 }
 
-// Draws one rectangle as a box-drawing frame with a centered label, scaling
+// Draws one box as a frame with its labels stacked in the middle, scaling
 // window coordinates into grid space.
-func drawBox(grid *[gridH][gridW]cell, r rect, scaleX, scaleY float64, id, label string) {
-	x1 := int(float64(r.left) * scaleX)
-	y1 := int(float64(r.top) * scaleY)
-	x2 := imin(int(float64(r.left+r.width)*scaleX), gridW-1)
-	y2 := imin(int(float64(r.top+r.height)*scaleY), gridH-1)
+func drawBox(grid [][]cell, b box, scaleX, scaleY float64) {
+	x1 := int(float64(b.area.left) * scaleX)
+	y1 := int(float64(b.area.top) * scaleY)
+	x2 := imin(int(float64(b.area.left+b.area.width)*scaleX), len(grid[0])-1)
+	y2 := imin(int(float64(b.area.top+b.area.height)*scaleY), len(grid)-1)
+
+	frame := thinFrame
+	if b.heavy {
+		frame = heavyFrame
+	}
 
 	for x := x1; x <= x2; x++ {
-		setCell(grid, y1, x, '─', id)
-		setCell(grid, y2, x, '─', id)
+		setCell(grid, y1, x, frame[0], b.id)
+		setCell(grid, y2, x, frame[0], b.id)
 	}
 	for y := y1; y <= y2; y++ {
-		setCell(grid, y, x1, '│', id)
-		setCell(grid, y, x2, '│', id)
+		setCell(grid, y, x1, frame[1], b.id)
+		setCell(grid, y, x2, frame[1], b.id)
 	}
-	setCell(grid, y1, x1, '┌', id)
-	setCell(grid, y1, x2, '┐', id)
-	setCell(grid, y2, x1, '└', id)
-	setCell(grid, y2, x2, '┘', id)
+	setCell(grid, y1, x1, frame[2], b.id)
+	setCell(grid, y1, x2, frame[3], b.id)
+	setCell(grid, y2, x2, frame[4], b.id)
+	setCell(grid, y2, x1, frame[5], b.id)
 
-	midX := (x1+x2)/2 - len(label)/2
-	midY := (y1 + y2) / 2
-	for i, ch := range label {
-		setCell(grid, midY, midX+i, ch, id)
+	drawLabels(grid, b, x1, y1, x2, y2)
+}
+
+// Writes the labels that fit between the frame rows, centered.
+func drawLabels(grid [][]cell, b box, x1, y1, x2, y2 int) {
+	interiorW := x2 - x1 - 1
+	interiorH := y2 - y1 - 1
+	if interiorW <= 0 || interiorH <= 0 {
+		return
+	}
+
+	labels := b.labels
+	if len(labels) > interiorH {
+		labels = labels[:interiorH]
+	}
+	top := (y1+y2)/2 - (len(labels)-1)/2
+
+	for i, label := range labels {
+		runes := []rune(label)
+		if len(runes) > interiorW {
+			runes = runes[:interiorW]
+		}
+		x := (x1+x2)/2 - len(runes)/2
+		for j, ch := range runes {
+			setCell(grid, top+i, x+j, ch, b.id)
+		}
 	}
 }
 
-// Renders all panes as box-drawing rectangles into a fixed-size grid,
-// scaled to fit the actual window dimensions. The ghost box, when given,
+// Only the tmux-focused pane is labelled, with a marker. Everything else about
+// the selected pane is in the status line.
+func paneLabels(p paneInfo) []string {
+	if p.active {
+		return []string{"•"}
+	}
+	return nil
+}
+
+// Renders all panes as box-drawing rectangles into a grid of the requested
+// size, scaled to fit the actual window dimensions. The ghost box, when given,
 // is drawn last so it sits on top.
-func buildGrid(panes []paneInfo, winW, winH int, ghost *rect, ghostLabel string) [gridH][gridW]cell {
-	var grid [gridH][gridW]cell
+func buildGrid(spec layoutSpec) [][]cell {
+	grid := make([][]cell, spec.gridHeight)
 	for y := range grid {
+		grid[y] = make([]cell, spec.gridWidth)
 		for x := range grid[y] {
 			grid[y][x] = cell{' ', ""}
 		}
 	}
 
-	if winW == 0 || winH == 0 {
+	if spec.winWidth == 0 || spec.winHeight == 0 || spec.gridWidth == 0 || spec.gridHeight == 0 {
 		return grid
 	}
 
-	scaleX := float64(gridW) / float64(winW)
-	scaleY := float64(gridH) / float64(winH)
+	scaleX := float64(spec.gridWidth) / float64(spec.winWidth)
+	scaleY := float64(spec.gridHeight) / float64(spec.winHeight)
 
-	for _, p := range panes {
-		drawBox(&grid, rect{left: p.left, top: p.top, width: p.width, height: p.height},
-			scaleX, scaleY, p.id, p.id)
+	for _, p := range spec.panes {
+		drawBox(grid, box{
+			area:   rect{left: p.left, top: p.top, width: p.width, height: p.height},
+			id:     p.id,
+			labels: paneLabels(p),
+			heavy:  p.id == spec.selectedID,
+		}, scaleX, scaleY)
 	}
-	if ghost != nil {
-		drawBox(&grid, *ghost, scaleX, scaleY, ghostID, ghostLabel)
+	if spec.ghost != nil {
+		drawBox(grid, box{area: *spec.ghost, id: ghostID, labels: []string{spec.ghostLabel}}, scaleX, scaleY)
 	}
 	return grid
 }
 
 // Converts the grid to a coloured string for display.
-func renderLayout(panes []paneInfo, winW, winH int, selectedID string, ghost *rect, ghostLabel string) string {
-	grid := buildGrid(panes, winW, winH, ghost, ghostLabel)
+func renderLayout(spec layoutSpec) string {
+	grid := buildGrid(spec)
 	var sb strings.Builder
 	for _, row := range grid {
 		for _, c := range row {
@@ -87,7 +157,7 @@ func renderLayout(panes []paneInfo, winW, winH int, selectedID string, ghost *re
 			switch {
 			case c.paneID == ghostID:
 				color = colorGhost
-			case c.paneID != "" && c.paneID == selectedID:
+			case c.paneID != "" && c.paneID == spec.selectedID:
 				color = colorPaneActive
 			case c.paneID != "":
 				color = colorPaneInactive
@@ -172,6 +242,13 @@ func rectContains(outer, inner rect) bool {
 
 func imin(a, b int) int {
 	if a < b {
+		return a
+	}
+	return b
+}
+
+func imax(a, b int) int {
+	if a > b {
 		return a
 	}
 	return b

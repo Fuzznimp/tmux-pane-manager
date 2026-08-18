@@ -27,61 +27,92 @@ func (m model) View() string {
 }
 
 func (m model) viewNormal() string {
-	layout := layoutBorderStyle.Render(
-		renderLayout(m.panes, m.winWidth, m.winHeight, m.selectedID(), nil, ""))
-	help := helpStyle.Render(
-		"tab select  ·  hjkl ×1  ·  HJKL ×5\nalt+hjkl swap  ·  s send  ·  n new  ·  r rename  ·  q quit")
+	help := m.renderHelp(
+		[2]string{"tab", "select"}, [2]string{"hjkl", "×" + resizeSm}, [2]string{"HJKL", "×" + resizeLg},
+		[2]string{"alt+hjkl", "swap"}, [2]string{"s", "send"}, [2]string{"n", "new"},
+		[2]string{"r", "rename"}, [2]string{"q", "quit"})
 
-	return lipgloss.JoinVertical(lipgloss.Left, m.renderTitle(""), layout, m.renderStatus(), help)
+	gw, gh := m.gridSize(3 + countRows(help) + m.statusRows())
+	layout := layoutBorderStyle.Render(renderLayout(layoutSpec{
+		panes:      m.panes,
+		winWidth:   m.winWidth,
+		winHeight:  m.winHeight,
+		gridWidth:  gw,
+		gridHeight: gh,
+		selectedID: m.selectedID(),
+	}))
+
+	return joinRows(m.renderTitle(""), layout, m.renderStatus(),
+		spacerRow, centerBlock(help, lipgloss.Width(layout)), spacerRow)
 }
 
 func (m model) viewSend() string {
-	preview := m.renderPreview(m.selectedID())
-	help := helpStyle.Render(
-		"tab/index window  ·  hjkl side  ·  f span  ·  p target pane\nenter send  ·  esc cancel")
+	help := m.renderHelp(
+		[2]string{"tab/index", "window"}, [2]string{"hjkl", "side"}, [2]string{"f", "span"},
+		[2]string{"p", "target pane"}, [2]string{"enter", "send"}, [2]string{"esc", "cancel"})
 
-	return lipgloss.JoinVertical(lipgloss.Left,
-		m.renderTitle("send "+m.selectedID()),
-		m.renderWindowList(),
-		preview,
-		m.renderPlacement(),
-		m.renderStatus(),
-		help)
+	preview := m.renderPreview(m.selectedID(), 4+len(m.windows)+countRows(help)+m.statusRows())
+
+	return joinRows(m.renderTitle("send "+m.selectedID()), m.renderWindowList(),
+		preview, m.renderPlacement(), m.renderStatus(),
+		spacerRow, centerBlock(help, lipgloss.Width(preview)), spacerRow)
 }
 
 func (m model) viewNewPane() string {
-	preview := m.renderPreview("new")
-	help := helpStyle.Render(
-		"hjkl side  ·  f span  ·  p target pane\nenter create  ·  esc cancel")
+	help := m.renderHelp(
+		[2]string{"hjkl", "side"}, [2]string{"f", "span"}, [2]string{"p", "target pane"},
+		[2]string{"enter", "create"}, [2]string{"esc", "cancel"})
 
-	return lipgloss.JoinVertical(lipgloss.Left,
-		m.renderTitle("new pane"),
-		preview,
-		m.renderPlacement(),
-		m.renderStatus(),
-		help)
+	preview := m.renderPreview("new", 4+countRows(help)+m.statusRows())
+
+	return joinRows(m.renderTitle("new pane"), preview, m.renderPlacement(), m.renderStatus(),
+		spacerRow, centerBlock(help, lipgloss.Width(preview)), spacerRow)
 }
 
 func (m model) viewRename() string {
-	layout := layoutBorderStyle.Render(
-		renderLayout(m.panes, m.winWidth, m.winHeight, m.selectedID(), nil, ""))
-	input := inputStyle.Render("› " + m.renameBuf + "█")
-	help := helpStyle.Render("enter commit  ·  esc cancel")
+	help := m.renderHelp([2]string{"enter", "commit"}, [2]string{"esc", "cancel"})
 
-	return lipgloss.JoinVertical(lipgloss.Left, m.renderTitle("rename window"), layout, input, help)
+	gw, gh := m.gridSize(4 + countRows(help))
+	layout := layoutBorderStyle.Render(renderLayout(layoutSpec{
+		panes:      m.panes,
+		winWidth:   m.winWidth,
+		winHeight:  m.winHeight,
+		gridWidth:  gw,
+		gridHeight: gh,
+		selectedID: m.selectedID(),
+	}))
+	input := inputStyle.Render("› " + m.renameBuf + "█")
+
+	return joinRows(m.renderTitle("rename window"), layout, input,
+		spacerRow, centerBlock(help, lipgloss.Width(layout)), spacerRow)
 }
 
 // Target window layout with the incoming pane drawn in, the panes it displaces
 // shrunk into the space they keep.
-func (m model) renderPreview(ghostLabel string) string {
+func (m model) renderPreview(ghostLabel string, chromeRows int) string {
 	base := m.placementBase()
 	ghost := placementRect(base, m.place.side)
 	comp := complementRect(base, ghost, m.place.side)
-	panes := squeezePanes(m.targetPanes, base, comp)
+	gw, gh := m.gridSize(chromeRows)
 
-	return layoutBorderStyle.Render(
-		renderLayout(panes, m.targetWinWidth, m.targetWinHeight,
-			m.highlightedTargetID(), &ghost, ghostLabel))
+	return layoutBorderStyle.Render(renderLayout(layoutSpec{
+		panes:      squeezePanes(m.targetPanes, base, comp),
+		winWidth:   m.targetWinWidth,
+		winHeight:  m.targetWinHeight,
+		gridWidth:  gw,
+		gridHeight: gh,
+		selectedID: m.highlightedTargetID(),
+		ghost:      &ghost,
+		ghostLabel: ghostLabel,
+	}))
+}
+
+// Grid dimensions for the popup, leaving room for the border and for chromeRows
+// lines of title, status and help around it.
+func (m model) gridSize(chromeRows int) (int, int) {
+	width := m.termWidth - 4
+	height := m.termHeight - chromeRows - 2
+	return imax(width, minGridW), imax(height, minGridH)
 }
 
 func (m model) renderTitle(suffix string) string {
@@ -92,11 +123,86 @@ func (m model) renderTitle(suffix string) string {
 	return title + helpStyle.Render("  ·  "+suffix)
 }
 
+// Only failures get a line: what worked is visible in the layout itself.
 func (m model) renderStatus() string {
-	if m.isError {
-		return statusErrStyle.Render("✗ " + m.status)
+	if !m.isError {
+		return ""
 	}
-	return statusOKStyle.Render(m.status)
+	return statusErrStyle.Render("✗ " + m.status)
+}
+
+// Stacks the rows that have content, so an absent one costs no line.
+func joinRows(rows ...string) string {
+	kept := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row != "" {
+			kept = append(kept, row)
+		}
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, kept...)
+}
+
+// Rows renderStatus takes, so the preview grid can claim the space when there
+// is nothing to report.
+func (m model) statusRows() int {
+	if m.isError {
+		return 1
+	}
+	return 0
+}
+
+func paneCount(count int) string {
+	if count == 1 {
+		return "1 pane"
+	}
+	return fmt.Sprintf("%d panes", count)
+}
+
+// Help entries as bright keys against dim labels on a single line, wrapped onto
+// as many lines as the popup width needs.
+func (m model) renderHelp(entries ...[2]string) string {
+	width := m.termWidth
+	if width <= 0 {
+		width = minGridW
+	}
+	separator := dimStyle.Render("  ·  ")
+	separatorWidth := lipgloss.Width(separator)
+
+	var lines []string
+	line, lineWidth := "", 0
+	for _, e := range entries {
+		entry := keyStyle.Render(e[0]) + " " + dimStyle.Render(e[1])
+		entryWidth := lipgloss.Width(entry)
+
+		switch {
+		case line == "":
+			line, lineWidth = entry, entryWidth
+		case lineWidth+separatorWidth+entryWidth > width:
+			lines = append(lines, line)
+			line, lineWidth = entry, entryWidth
+		default:
+			line += separator + entry
+			lineWidth += separatorWidth + entryWidth
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// A blank row joinRows keeps, unlike an empty string.
+const spacerRow = " "
+
+func centerBlock(block string, width int) string {
+	return lipgloss.NewStyle().Width(width).Align(lipgloss.Center).Render(block)
+}
+
+func countRows(block string) int {
+	if block == "" {
+		return 0
+	}
+	return strings.Count(block, "\n") + 1
 }
 
 func (m model) renderPlacement() string {
@@ -111,12 +217,7 @@ func (m model) renderPlacement() string {
 func (m model) renderWindowList() string {
 	var sb strings.Builder
 	for i, w := range m.windows {
-		row := fmt.Sprintf("%s  %s", w.index, w.name)
-		if w.panes == 1 {
-			row += "  1 pane"
-		} else {
-			row += fmt.Sprintf("  %d panes", w.panes)
-		}
+		row := fmt.Sprintf("%s  %s  %s", w.index, w.name, paneCount(w.panes))
 		if i == m.targetIdx {
 			sb.WriteString(listActiveStyle.Render("› " + row))
 		} else {

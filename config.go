@@ -4,8 +4,8 @@ import "github.com/charmbracelet/lipgloss"
 
 // Layout
 const (
-	gridW    = 52  // preview grid width in characters
-	gridH    = 13  // preview grid height in characters
+	minGridW = 20  // preview grid floor in characters
+	minGridH = 6   // preview grid floor in characters
 	resizeSm = "1" // hjkl step
 	resizeLg = "5" // HJKL step
 )
@@ -14,11 +14,10 @@ const (
 var (
 	colorTitle        = lipgloss.Color("#e78a4e")
 	colorHelp         = lipgloss.Color("#665c54")
-	colorStatusOK     = lipgloss.Color("#a9b665")
 	colorStatusErr    = lipgloss.Color("#ea6962")
 	colorBorder       = lipgloss.Color("#3d3d3d")
 	colorPaneActive   = lipgloss.Color("#a9b665")
-	colorPaneInactive = lipgloss.Color("#665c54")
+	colorPaneInactive = lipgloss.Color("#a89984")
 	colorGhost        = lipgloss.Color("#e78a4e")
 	colorText         = lipgloss.Color("#d4be98")
 )
@@ -31,9 +30,6 @@ var (
 
 	helpStyle = lipgloss.NewStyle().
 			Foreground(colorHelp)
-
-	statusOKStyle = lipgloss.NewStyle().
-			Foreground(colorStatusOK)
 
 	statusErrStyle = lipgloss.NewStyle().
 			Foreground(colorStatusErr)
@@ -54,4 +50,10 @@ var (
 
 	inputStyle = lipgloss.NewStyle().
 			Foreground(colorText)
+
+	keyStyle = lipgloss.NewStyle().
+			Foreground(colorText)
+
+	dimStyle = lipgloss.NewStyle().
+			Foreground(colorHelp)
 )

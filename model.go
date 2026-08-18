@@ -24,12 +24,13 @@ const (
 
 // Geometry and ID of a single tmux pane.
 type paneInfo struct {
-	id     string
-	width  int
-	height int
-	top    int  // pane top offset within the window
-	left   int  // pane left offset within the window
-	active bool // true if this is the tmux-focused pane
+	id      string
+	command string
+	width   int
+	height  int
+	top     int  // pane top offset within the window
+	left    int  // pane left offset within the window
+	active  bool // true if this is the tmux-focused pane
 }
 
 // A tmux window of the current session.
@@ -101,6 +102,8 @@ func sideArrow(side string) string {
 type model struct {
 	mode        mode
 	windowID    string
+	windowIndex string
+	windowName  string
 	panes       []paneInfo
 	selectedIdx int
 	winWidth    int
@@ -128,6 +131,7 @@ type model struct {
 func newModel() model {
 	windowID := currentWindowID()
 	panes, ww, wh := loadState(windowID)
+	index, name := loadWindowLabel(windowID)
 
 	// Default selection: the pane that is currently active in tmux.
 	selectedIdx := 0
@@ -140,6 +144,8 @@ func newModel() model {
 
 	return model{
 		windowID:    windowID,
+		windowIndex: index,
+		windowName:  name,
 		panes:       panes,
 		selectedIdx: selectedIdx,
 		winWidth:    ww,
@@ -167,6 +173,7 @@ func currentWindowID() string {
 func (m *model) refresh() {
 	activeID := m.selectedID()
 	m.panes, m.winWidth, m.winHeight = loadState(m.windowID)
+	m.windowIndex, m.windowName = loadWindowLabel(m.windowID)
 	for i, p := range m.panes {
 		if p.id == activeID {
 			m.selectedIdx = i
